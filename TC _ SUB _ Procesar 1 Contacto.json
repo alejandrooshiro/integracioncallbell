@@ -1,0 +1,1580 @@
+{
+  "name": "TC | SUB | Procesar 1 Contacto",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "ee92cda7-7200-48ec-ae8e-e50a5995ebda",
+      "name": "Trigger (from Padre)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        27904,
+        4416
+      ],
+      "notes": "Recibe 1 contacto ya normalizado del padre."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "note-title",
+              "name": "NOTE_TITLE",
+              "value": "[Transcript] Callbell (auto-sincronizado)",
+              "type": "string"
+            },
+            {
+              "id": "max-body",
+              "name": "MAX_BODY_CHARS",
+              "value": 60000,
+              "type": "number"
+            },
+            {
+              "id": "tag-remove",
+              "name": "TAG_TO_REMOVE",
+              "value": "Sync",
+              "type": "string"
+            },
+            {
+              "id": "stage-map",
+              "name": "STAGE_MAP",
+              "value": "={{ {\"Prospecto\":\"117035307\",\"En Avance\":\"1418703761\",\"Seguimiento\":\"117035308\",\"Oportunidad\":\"117041041\",\"Oportunidad Ganada\":\"closedwon\",\"Oportunidad Perdida\":\"closedlost\",\"Prospecto Caido\":\"117056434\",\"Prospecto Caído\":\"117056434\",\"Potencial\":\"1452915602\",\"Sin etapa\":\"117035307\"} }}",
+              "type": "object"
+            },
+            {
+              "id": "term-ids",
+              "name": "TERMINAL_STAGE_IDS",
+              "value": "={{ [\"closedwon\",\"closedlost\",\"117056434\"] }}",
+              "type": "array"
+            },
+            {
+              "id": "company-id",
+              "name": "COMPANY_ID",
+              "value": "21873670426",
+              "type": "string"
+            },
+            {
+              "id": "deal-pais",
+              "name": "DEAL_PAIS",
+              "value": "Argentina",
+              "type": "string"
+            },
+            {
+              "id": "contact-canal",
+              "name": "CONTACT_CANAL",
+              "value": "PautaWapp",
+              "type": "string"
+            },
+            {
+              "id": "deal-seguimientos",
+              "name": "DEAL_SEGUIMIENTOS_DEFAULT",
+              "value": 1,
+              "type": "number"
+            },
+            {
+              "id": "contact-company",
+              "name": "CONTACT_COMPANY",
+              "value": "Tarjeta Celeste",
+              "type": "string"
+            },
+            {
+              "id": "origen-integracion",
+              "name": "ORIGEN_INTEGRACION",
+              "value": "callbell",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b452182f-ae3e-42f9-ac18-b0d9a9da4272",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        28128,
+        4416
+      ],
+      "notes": "Constantes del sub. STAGE_MAP mapea nombre etapa Callbell -> HubSpot dealstage ID. TERMINAL_STAGE_IDS incluye Prospecto Caido que NO es closedwon/closedlost nativo."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "has-phone",
+              "leftValue": "={{ $('Trigger (from Padre)').first().json.phoneNormalized }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "has-email",
+              "leftValue": "={{ $('Validate Email').first().json.emailValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "72c2ebea-ce9d-4a01-9b85-cd3c8417eb91",
+      "name": "IF Has Identifier",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        28576,
+        4416
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "st",
+              "name": "status",
+              "value": "skipped_no_identifier",
+              "type": "string"
+            },
+            {
+              "id": "uuid",
+              "name": "uuid",
+              "value": "={{ $('Trigger (from Padre)').first().json.uuid }}",
+              "type": "string"
+            },
+            {
+              "id": "nm",
+              "name": "name",
+              "value": "={{ $('Trigger (from Padre)').first().json.name }}",
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "name": "reason",
+              "value": "Contacto sin phone ni email valido - no se puede matchear/crear en HubSpot. Tag NO removido para revision manual.",
+              "type": "string"
+            },
+            {
+              "id": "email-desc",
+              "name": "emailDescartado",
+              "value": "={{ $('Validate Email').first().json.emailDescartado || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c96e9e58-3f51-44e0-aae3-0815503d1427",
+      "name": "Return Skipped",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        28800,
+        4320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Arma el body para HubSpot /contacts/search usando filterGroups (OR entre grupos).\n// El email viene ya validado y trimmed por Validate Email; vacio = no matcheable.\nconst c = $('Trigger (from Padre)').first().json;\nconst phone = c.phoneNormalized || '';\nconst email = $('Validate Email').first().json.emailForContact || '';\n\nconst groups = [];\nif (email) groups.push({ filters: [{ propertyName: 'email',       operator: 'EQ', value: email }] });\nif (phone) groups.push({ filters: [{ propertyName: 'phone',       operator: 'EQ', value: phone }] });\nif (phone) groups.push({ filters: [{ propertyName: 'mobilephone', operator: 'EQ', value: phone }] });\n\nreturn [{ json: {\n  filterGroups: groups,\n  properties: ['firstname', 'lastname', 'phone', 'mobilephone', 'email'],\n  limit: 10\n} }];\n"
+      },
+      "id": "0167a824-7438-4058-81a0-a0cd4a4b6de8",
+      "name": "Build HS Search Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        28800,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "6cb58e2f-ece9-496a-9069-82bd231dcbab",
+      "name": "Search HS Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        29024,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prioriza email > phone > mobilephone en los results.\n// Si el email crudo no paso Validate Email, emailOk queda '' y NO se agrega a createProps.\nconst contact = $('Trigger (from Padre)').first().json;\nconst ev = $('Validate Email').first().json;\nconst cfg = $('Config').first().json;\nconst res = $input.first().json;\nconst results = res.results || [];\nconst phone = contact.phoneNormalized || '';\nconst emailOk = ev.emailForContact || '';\nconst email = emailOk.toLowerCase();\n\nlet hit = null;\nlet foundBy = null;\n\nif (email) {\n  hit = results.find(r => (r.properties?.email || '').toLowerCase() === email);\n  if (hit) foundBy = 'email';\n}\nif (!hit && phone) {\n  hit = results.find(r => (r.properties?.phone || '') === phone);\n  if (hit) foundBy = 'phone';\n}\nif (!hit && phone) {\n  hit = results.find(r => (r.properties?.mobilephone || '') === phone);\n  if (hit) foundBy = 'mobilephone';\n}\n\nif (hit) {\n  return [{ json: { needsCreation: false, hubspotContactId: hit.id, hsAction: 'found_by_' + foundBy } }];\n}\n\n// Necesita creacion\nconst nameParts = (contact.name || '').trim().split(' ');\nconst firstname = nameParts[0] || contact.name || '';\nconst lastname  = nameParts.slice(1).join(' ') || '';\n\nconst createProps = { firstname, lastname };\nif (phone)   createProps.phone = phone;\nif (emailOk) createProps.email = emailOk;   // email invalido: NO va al contacto\nif (cfg.CONTACT_CANAL) createProps.canal = cfg.CONTACT_CANAL;   // contacto nuevo: canal = Whatsapp\nif (cfg.CONTACT_COMPANY) createProps.company = cfg.CONTACT_COMPANY;   // contacto nuevo: nombre de empresa = Tarjeta Celeste\n\nreturn [{ json: { needsCreation: true, createProps } }];\n"
+      },
+      "id": "dbf58aac-abf4-4c8e-8a6e-97549ef88a5b",
+      "name": "Pick Match or Mark Create",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        29248,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "needs-create",
+              "leftValue": "={{ $json.needsCreation }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "50bc3bdd-a83a-4d9e-824b-fb174053d210",
+      "name": "IF Needs Create",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        29472,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: $json.createProps }) }}",
+        "options": {}
+      },
+      "id": "5b0be1e7-5464-4fcf-9017-b8bd46be7765",
+      "name": "Create HS Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        29696,
+        4448
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Consolida el contactId venga de create (rama true) o de match (rama false).\nconst j = $input.first().json;\n\nif (j.id) {\n  // vino de Create HS Contact\n  return [{ json: { hubspotContactId: j.id, hsAction: 'created' } }];\n}\n\n// vino de Pick Match con needsCreation:false\nreturn [{ json: { hubspotContactId: j.hubspotContactId, hsAction: j.hsAction } }];\n"
+      },
+      "id": "506aa215-7cf2-4aeb-91f6-02ef3894ef4b",
+      "name": "Consolidate ContactId",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        29920,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.hubapi.com/crm/v4/objects/contacts/{{ $('Consolidate ContactId').first().json.hubspotContactId }}/associations/deals",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "32d761d7-a272-44e3-8867-41c6eb7b874a",
+      "name": "GET Deal Associations",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        30368,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lee results del GET associations. Si hay deals, arma body para batch read.\n// Si no, pasa flag hasAnyDeal:false.\nconst consolidate = $('Consolidate ContactId').first().json;\nconst res = $input.first().json;\nconst results = res.results || [];\nconst dealIds = results.map(r => r.toObjectId).filter(Boolean);\n\nif (dealIds.length === 0) {\n  return [{ json: {\n    hubspotContactId: consolidate.hubspotContactId,\n    hsAction: consolidate.hsAction,\n    hasAnyDeal: false\n  } }];\n}\n\nreturn [{ json: {\n  hubspotContactId: consolidate.hubspotContactId,\n  hsAction: consolidate.hsAction,\n  hasAnyDeal: true,\n  batchReadBody: {\n    properties: ['dealstage', 'dealname', 'createdate', 'origen_integracion'],\n    inputs: dealIds.map(id => ({ id: String(id) }))\n  }\n} }];\n"
+      },
+      "id": "0482f3d9-9789-435d-839e-6255935931aa",
+      "name": "Prep Batch Read Deals",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30592,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "has-deal",
+              "leftValue": "={{ $json.hasAnyDeal }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5b1febf4-7b7f-41fa-838f-15bb5b5786b9",
+      "name": "IF Has Deals",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        30816,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/deals/batch/read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.batchReadBody) }}",
+        "options": {}
+      },
+      "id": "c06e2b40-7d3f-438e-90d0-fe2784515548",
+      "name": "Batch Read Deals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        31040,
+        4448
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Recibe:\n//  - rama true: results del batch read (esto es $input) + hubspotContactId de Prep Batch Read Deals\n//  - rama false: passthrough de Prep Batch Read Deals con hasAnyDeal:false\n// Decide si actualiza deal abierto o crea uno nuevo, y arma properties.\n\nconst contact = $('Trigger (from Padre)').first().json;\nconst cfg = $('Config').first().json;\nconst prep = $('Prep Batch Read Deals').first().json;\nconst STAGE_MAP = cfg.STAGE_MAP;\nconst TERMINAL_STAGE_IDS = cfg.TERMINAL_STAGE_IDS;\n\nconst targetStageId = STAGE_MAP[contact.funnelStage] || '117035307';\n\nlet openDealId = null;\n\n// Si venimos de la rama true (Batch Read Deals), $input tiene el response\nif (prep.hasAnyDeal) {\n  const res = $input.first().json;\n  const deals = res.results || [];\n  const openDeals = deals.filter(d => !TERMINAL_STAGE_IDS.includes(d.properties.dealstage) && d.properties.origen_integracion === cfg.ORIGEN_INTEGRACION);\n  if (openDeals.length > 0) {\n    openDeals.sort((a, b) => new Date(b.properties.createdate) - new Date(a.properties.createdate));\n    openDealId = openDeals[0].id;\n  }\n}\n\n// Armar dealProps con != null para admitir 0\nconst dealProps = { dealstage: targetStageId, pipeline: 'default' };\nif (contact.salida)                     dealProps.salida = contact.salida;\nif (contact.regreso)                    dealProps.regreso = contact.regreso;\nif (contact.dias != null)               dealProps.dias = contact.dias;\nif (contact.cantidad_pasajeros != null) dealProps.cantidad_pasajeros = contact.cantidad_pasajeros;\nif (contact.destino)                    dealProps.destino = contact.destino;\ndealProps.canal = contact.canal || cfg.CONTACT_CANAL;\nif (contact.correo_de_contacto)         dealProps.correo_de_contacto = contact.correo_de_contacto;\nif (contact.plan)                       dealProps.plan = contact.plan;\n\nreturn [{ json: {\n  hubspotContactId: prep.hubspotContactId,\n  hsAction: prep.hsAction,\n  openDealId,\n  dealProps,\n  targetStageId,\n  hasOpenDeal: !!openDealId\n} }];\n"
+      },
+      "id": "2c6bd502-8ce3-4bd3-897a-0e315a682f55",
+      "name": "Pick Deal or Mark Create",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        31264,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "has-open-deal",
+              "leftValue": "={{ $json.hasOpenDeal }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4ca0284f-7343-46ea-ae14-dc9fdcaf645e",
+      "name": "IF Has Open Deal",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        32384,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.hubapi.com/crm/v3/objects/deals/{{ $json.openDealId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: $json.dealPropsUpdate }) }}",
+        "options": {}
+      },
+      "id": "76ecc8f4-c2d0-4d42-849b-1061f9f32bc7",
+      "name": "PATCH Deal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        32608,
+        4368
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/deals",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: Object.assign({}, $json.dealPropsNew, { dealname: $('Trigger (from Padre)').first().json.phoneNormalized }), associations: [{ to: { id: $json.hubspotContactId }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 3 }] }] }) }}",
+        "options": {}
+      },
+      "id": "7456be63-2fbd-426e-af96-2339ff81ac62",
+      "name": "POST Deal (new)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        32608,
+        4608
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Junta output del PATCH o del POST. Ambos devuelven {id, properties, ...}.\nconst pick = $('Pick Deal or Mark Create').first().json;\nconst r = $input.first().json;\nconst dealId = r.id || pick.openDealId;\nconst dealAction = pick.hasOpenDeal ? 'updated' : 'created';\n\nreturn [{ json: {\n  hubspotContactId: pick.hubspotContactId,\n  hsAction: pick.hsAction,\n  dealId,\n  dealAction,\n  dealStageAssigned: pick.targetStageId\n} }];\n"
+      },
+      "id": "a0cd99a6-3b99-4455-bc20-3dc3c0e8fc7b",
+      "name": "Extract DealId",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        32832,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.callbell.eu/v1/contacts/{{ $('Trigger (from Padre)').first().json.uuid }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "page",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "parameters": {
+                "parameters": [
+                  {
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body.messages.length === 0 || $response.body.meta.page >= $response.body.meta.pages }}",
+              "limitPagesFetched": true,
+              "maxRequests": 20
+            }
+          }
+        }
+      },
+      "id": "26ce2b2f-9b62-401f-9801-8abbdf9fa52f",
+      "name": "GET Callbell Messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        33280,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "h5GTFziOhtj3D4xO",
+          "name": "Callbell API"
+        }
+      },
+      "notes": "Paginado. Devuelve N items (uno por pagina). El Code node siguiente aplana."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Aplana mensajes de todas las paginas, ordena cronologicamente y arma HTML.\nconst contact = $('Trigger (from Padre)').first().json;\nconst cfg = $('Config').first().json;\nconst prev = $('Extract DealId').first().json;\n\nconst NOTE_TITLE = cfg.NOTE_TITLE;\nconst MAX_BODY_CHARS = cfg.MAX_BODY_CHARS;\nconst phoneRaw = contact.phoneRaw || '';\nconst phoneNormalized = contact.phoneNormalized || '';\nconst contactName = contact.name || 'Cliente';\nconst conversationHref = contact.conversationHref || '';\n\nconst items = $input.all();\nconst allMessages = [];\nfor (const it of items) {\n  const body = it.json || {};\n  const msgs = body.messages || [];\n  allMessages.push(...msgs);\n}\n\nif (allMessages.length === 0) {\n  // Sin mensajes: seguimos igual pero con un cuerpo minimo\n  const empty = `${NOTE_TITLE}\\nUltima sincronizacion: ${new Date().toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })}\\n\\n(Sin mensajes en Callbell)\\n\\n────────────────────────────\\nAbrir en Callbell: ${conversationHref}`;\n  return [{ json: {\n    hubspotContactId: prev.hubspotContactId, hsAction: prev.hsAction,\n    dealId: prev.dealId, dealAction: prev.dealAction,\n    finalBodyHtml: empty.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\\n/g,'<br>'),\n    totalMensajes: 0, truncado: false\n  } }];\n}\n\nallMessages.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));\n\n// Detectar el telefono del cliente para saber quien es autor\n// Usamos el phoneRaw del contacto (con +) contra from/to. Si no matchea, fallback a heuristica.\nlet clientPhone = null;\nconst phoneWithPlus = phoneRaw.startsWith('+') ? phoneRaw : ('+' + phoneNormalized);\n// Buscar cualquier mensaje real donde from o to matchee\nfor (const m of allMessages) {\n  if (m.status === 'note') continue;\n  if (m.from === m.to) continue;\n  if (m.from === phoneRaw || m.from === phoneWithPlus || (m.from || '').replace(/[^0-9]/g,'') === phoneNormalized) {\n    clientPhone = m.from; break;\n  }\n  if (m.to === phoneRaw || m.to === phoneWithPlus || (m.to || '').replace(/[^0-9]/g,'') === phoneNormalized) {\n    clientPhone = m.to; break;\n  }\n}\n// Fallback: heuristica original si no encontramos match\nif (!clientPhone) {\n  for (const m of allMessages) {\n    if (m.status === 'note') continue;\n    if (m.from === m.to) continue;\n    if (m.status === 'sent') { clientPhone = m.to; break; }\n    clientPhone = m.from; break;\n  }\n}\n\nfunction formatearFecha(iso) {\n  const d = new Date(iso);\n  const dd = String(d.getDate()).padStart(2, '0');\n  const mm = String(d.getMonth() + 1).padStart(2, '0');\n  const hh = String(d.getHours()).padStart(2, '0');\n  const min = String(d.getMinutes()).padStart(2, '0');\n  return `${dd}/${mm} ${hh}:${min}`;\n}\n\nconst lineas = allMessages.map(m => {\n  const ts = formatearFecha(m.createdAt);\n\n  if (m.status === 'note') {\n    const traducciones = {\n      'Conversation was closed': 'Conversacion cerrada',\n      'Conversation was closed automatically': 'Conversacion cerrada automaticamente',\n      'Conversation was reopened': 'Conversacion reabierta',\n      'Conversation was assigned to': 'Conversacion asignada a'\n    };\n    let texto = m.text || '';\n    for (const [en, es] of Object.entries(traducciones)) {\n      if (texto.startsWith(en)) { texto = es + texto.substring(en.length); break; }\n    }\n    return `[${ts}] . Sistema: ${texto}`;\n  }\n\n  const esCliente = clientPhone && m.from === clientPhone;\n  const autor = esCliente ? contactName : 'Agente';\n\n  let contenido = m.text || '[mensaje sin texto]';\n  if (m.attachments && m.attachments.length > 0) {\n    const adjuntos = m.attachments.map(a => {\n      const tipo = a.type || 'archivo';\n      const url = a.payload?.url || '';\n      if (!url) return '';\n      if (tipo === 'image') {\n        return `__HTML__<img src=\\\"${url}\\\" style=\\\"max-width:500px;display:block;margin:8px 0;\\\" alt=\\\"imagen adjunta\\\">__ENDHTML__`;\n      }\n      const iconos = { audio: '(audio)', video: '(video)', document: '(doc)' };\n      const icono = iconos[tipo] || '(adj)';\n      return `__HTML__<a href=\\\"${url}\\\" target=\\\"_blank\\\">${icono} ${tipo}</a>__ENDHTML__`;\n    }).filter(Boolean).join(' ');\n    const captionIgual = m.attachments.some(a => a.payload?.meta?.caption === m.text);\n    if (captionIgual) contenido = `${adjuntos}\\n${m.text}`;\n    else contenido = `${contenido} ${adjuntos}`;\n  }\n\n  return `[${ts}] ${autor}: ${contenido}`;\n});\n\nlet body;\nlet truncado = false;\nconst full = lineas.join('\\n');\nif (full.length <= MAX_BODY_CHARS) {\n  body = full;\n} else {\n  const recortadas = [];\n  let acum = 0;\n  for (let i = lineas.length - 1; i >= 0; i--) {\n    const linea = lineas[i];\n    if (acum + linea.length + 1 > MAX_BODY_CHARS - 500) break;\n    recortadas.unshift(linea);\n    acum += linea.length + 1;\n  }\n  const banner = `[ALERTA] Conversacion larga - mostrando ultimos ${recortadas.length} de ${allMessages.length} mensajes.\\nVer conversacion completa: ${conversationHref}\\n\\n────────────────────────────\\n\\n`;\n  body = banner + recortadas.join('\\n');\n  truncado = true;\n}\n\nbody = body + `\\n\\n────────────────────────────\\nAbrir en Callbell: ${conversationHref}`;\n\nconst finalBody = `${NOTE_TITLE}\\nUltima sincronizacion: ${new Date().toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })}\\n\\n${body}`;\n\nfunction escapeHtml(s) {\n  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n}\nfunction toHtml(s) {\n  const parts = s.split(/(__HTML__[\\s\\S]*?__ENDHTML__)/g);\n  const urlRegex = /(https?:\\/\\/[^\\s<]+)/g;\n  return parts.map(part => {\n    if (part.startsWith('__HTML__') && part.endsWith('__ENDHTML__')) {\n      return part.slice(8, -10);\n    }\n    const escaped = escapeHtml(part);\n    const withLinks = escaped.replace(urlRegex, '<a href=\"$1\" target=\"_blank\">$1</a>');\n    return withLinks.replace(/\\n/g, '<br>');\n  }).join('');\n}\n\nreturn [{ json: {\n  hubspotContactId: prev.hubspotContactId, hsAction: prev.hsAction,\n  dealId: prev.dealId, dealAction: prev.dealAction,\n  finalBodyHtml: toHtml(finalBody),\n  totalMensajes: allMessages.length, truncado\n} }];\n"
+      },
+      "id": "71fafbe3-87d6-4eb0-bab0-c028aba54a12",
+      "name": "Format Transcript",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        33504,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.hubapi.com/crm/v4/objects/deals/{{ $json.dealId }}/associations/notes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "e019ada1-1516-44c9-8b06-2e729989c3cb",
+      "name": "GET Notes Assoc",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        33728,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepara body para batch read de notas del deal, o marca sin notas.\nconst prev = $('Format Transcript').first().json;\nconst res = $input.first().json;\nconst results = res.results || [];\nconst noteIds = results.map(r => r.toObjectId).filter(Boolean);\n\nif (noteIds.length === 0) {\n  return [{ json: { ...prev, hasAnyNote: false } }];\n}\n\nreturn [{ json: {\n  ...prev,\n  hasAnyNote: true,\n  batchReadBody: {\n    properties: ['hs_note_body'],\n    inputs: noteIds.map(id => ({ id: String(id) }))\n  }\n} }];\n"
+      },
+      "id": "70cd9290-7451-469a-862a-5729dff35e25",
+      "name": "Prep Batch Read Notes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        33952,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "has-note",
+              "leftValue": "={{ $json.hasAnyNote }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "85377ea1-92a6-4241-a54f-f133b7ba3c20",
+      "name": "IF Has Notes",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        34176,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/notes/batch/read",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.batchReadBody) }}",
+        "options": {}
+      },
+      "id": "3cce3d9a-5f5c-4608-b72e-f95bb31d0378",
+      "name": "Batch Read Notes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        34400,
+        4448
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Busca la nota nuestra por el titulo fijo (strip HTML para comparar).\nconst cfg = $('Config').first().json;\nconst prep = $('Prep Batch Read Notes').first().json;\nconst NOTE_TITLE = cfg.NOTE_TITLE;\n\nlet existingNoteId = null;\n\nif (prep.hasAnyNote) {\n  const res = $input.first().json;\n  const notes = res.results || [];\n  const ours = notes.find(n => {\n    const plano = (n.properties?.hs_note_body || '').replace(/<[^>]+>/g, '');\n    return plano.startsWith(NOTE_TITLE);\n  });\n  if (ours) existingNoteId = ours.id;\n}\n\nreturn [{ json: {\n  hubspotContactId: prep.hubspotContactId, hsAction: prep.hsAction,\n  dealId: prep.dealId, dealAction: prep.dealAction,\n  finalBodyHtml: prep.finalBodyHtml,\n  totalMensajes: prep.totalMensajes, truncado: prep.truncado,\n  existingNoteId, hasExistingNote: !!existingNoteId\n} }];\n"
+      },
+      "id": "617df5fa-9aa4-45c7-8d84-6660cadc9a9f",
+      "name": "Find Our Note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        34624,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "has-our-note",
+              "leftValue": "={{ $json.hasExistingNote }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "23a4271e-e095-4cb3-b070-3bb6208d8b3a",
+      "name": "IF Has Our Note",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        34848,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.hubapi.com/crm/v3/objects/notes/{{ $json.existingNoteId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: { hs_note_body: $json.finalBodyHtml, hs_timestamp: Date.now() } }) }}",
+        "options": {}
+      },
+      "id": "fddd5d65-d4ff-4be9-830c-6a825e7bc3e4",
+      "name": "PATCH Note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        35072,
+        4416
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/notes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: { hs_note_body: $json.finalBodyHtml, hs_timestamp: Date.now() }, associations: [{ to: { id: $json.dealId }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 214 }] }] }) }}",
+        "options": {}
+      },
+      "id": "f2db1a2d-3372-491d-ba54-4eb58439ddf8",
+      "name": "POST Note (new)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        35072,
+        4608
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const find = $('Find Our Note').first().json;\nconst r = $input.first().json;\nconst noteId = r.id || find.existingNoteId;\nconst noteAction = find.hasExistingNote ? 'updated' : 'created';\n\nreturn [{ json: {\n  hubspotContactId: find.hubspotContactId, hsAction: find.hsAction,\n  dealId: find.dealId, dealAction: find.dealAction,\n  totalMensajes: find.totalMensajes, truncado: find.truncado,\n  noteId, noteAction\n} }];\n"
+      },
+      "id": "72f5f208-e176-43d5-a036-65e0d20e9e17",
+      "name": "Extract NoteId",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        35296,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.callbell.eu/v1/contacts/{{ $('Trigger (from Padre)').first().json.uuid }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "4d56adb2-adee-4ea1-bd44-e78641d93830",
+      "name": "GET Callbell Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        35520,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "h5GTFziOhtj3D4xO",
+          "name": "Callbell API"
+        }
+      },
+      "notes": "Trae tags actuales del contacto en Callbell para poder remover solo el tag disparador."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Filtra el tag disparador de la lista actual, dejando los demas intactos.\nconst cfg = $('Config').first().json;\nconst prev = $('Extract NoteId').first().json;\nconst TAG = cfg.TAG_TO_REMOVE;\n\nconst res = $input.first().json;\nconst contact = res.contact || res;\nconst tagsAntes = contact.tags || [];\n\nconst tagsDespues = tagsAntes.filter(t => t !== TAG);\nconst habiaTag = tagsAntes.includes(TAG);\n\nreturn [{ json: {\n  ...prev,\n  tagsAntes,\n  tagsDespues,\n  habiaTag,\n  patchBody: { tags: tagsDespues }\n} }];\n"
+      },
+      "id": "3fe399ef-0c8e-4951-8df8-fb281dc9ea19",
+      "name": "Filter Sync Tag",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        35744,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.callbell.eu/v1/contacts/{{ $('Trigger (from Padre)').first().json.uuid }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.patchBody) }}",
+        "options": {}
+      },
+      "id": "f7884d28-8946-4763-9055-399aa390b818",
+      "name": "PATCH Callbell Tags",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        35968,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "h5GTFziOhtj3D4xO",
+          "name": "Callbell API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "st",
+              "name": "status",
+              "value": "ok",
+              "type": "string"
+            },
+            {
+              "id": "uuid",
+              "name": "uuid",
+              "value": "={{ $('Trigger (from Padre)').first().json.uuid }}",
+              "type": "string"
+            },
+            {
+              "id": "nm",
+              "name": "name",
+              "value": "={{ $('Trigger (from Padre)').first().json.name }}",
+              "type": "string"
+            },
+            {
+              "id": "cid",
+              "name": "hubspotContactId",
+              "value": "={{ $('Filter Sync Tag').first().json.hubspotContactId }}",
+              "type": "string"
+            },
+            {
+              "id": "hsa",
+              "name": "hsAction",
+              "value": "={{ $('Filter Sync Tag').first().json.hsAction }}",
+              "type": "string"
+            },
+            {
+              "id": "did",
+              "name": "dealId",
+              "value": "={{ $('Filter Sync Tag').first().json.dealId }}",
+              "type": "string"
+            },
+            {
+              "id": "da",
+              "name": "dealAction",
+              "value": "={{ $('Filter Sync Tag').first().json.dealAction }}",
+              "type": "string"
+            },
+            {
+              "id": "nid",
+              "name": "noteId",
+              "value": "={{ $('Filter Sync Tag').first().json.noteId }}",
+              "type": "string"
+            },
+            {
+              "id": "na",
+              "name": "noteAction",
+              "value": "={{ $('Filter Sync Tag').first().json.noteAction }}",
+              "type": "string"
+            },
+            {
+              "id": "tm",
+              "name": "totalMensajes",
+              "value": "={{ $('Filter Sync Tag').first().json.totalMensajes }}",
+              "type": "number"
+            },
+            {
+              "id": "hbt",
+              "name": "habiaTag",
+              "value": "={{ $('Filter Sync Tag').first().json.habiaTag }}",
+              "type": "boolean"
+            },
+            {
+              "id": "email-desc-ok",
+              "name": "emailDescartado",
+              "value": "={{ $('Validate Email').first().json.emailDescartado || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "owner-id",
+              "name": "ownerId",
+              "value": "={{ $('Resolve Owner').first().json.ownerId || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "owner-warn",
+              "name": "ownerWarning",
+              "value": "={{ $('Resolve Owner').first().json.ownerWarning }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ee998362-496e-4957-8c65-eb2273c0c364",
+      "name": "Return OK",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        36192,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Un email invalido NO va al contacto (HubSpot devuelve 400 INVALID_EMAIL),\n// pero sigue viajando al deal via correo_de_contacto (propiedad string).\nconst c = $('Trigger (from Padre)').first().json;\nconst raw = String(c.correo_de_contacto || '').trim();\nconst EMAIL_RE = /^[^\\s@]+@[^\\s@.]+(\\.[^\\s@.]+)*\\.[^\\s@.]{2,}$/;\nconst valid = raw !== '' && EMAIL_RE.test(raw);\n\nreturn [{ json: {\n  emailValid: valid,\n  emailForContact: valid ? raw : '',\n  emailDescartado: (raw !== '' && !valid) ? raw : null\n} }];\n"
+      },
+      "id": "ece03e5e-b242-476a-81e1-98fe1d534387",
+      "name": "Validate Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        28352,
+        4416
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.hubapi.com/crm/v4/objects/contacts/{{ $json.hubspotContactId }}/associations/companies/{{ $('Config').first().json.COMPANY_ID }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify([{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 1 }]) }}",
+        "options": {}
+      },
+      "id": "3f1e519e-b192-4a47-b098-60b982f33adf",
+      "name": "PUT Contact Company",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        30144,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.hubapi.com/crm/v3/owners",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "500"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7a18a285-a361-4b0d-82cf-05afbfb3b76d",
+      "name": "GET HS Owners",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        31488,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Arma props para contacto (PATCH siempre) y deal (POST nuevo o PATCH existente).\n// Resolver el propietario NUNCA debe impedir la creacion del deal.\nconst pick    = $('Pick Deal or Mark Create').first().json;\nconst cfg     = $('Config').first().json;\nconst contact = $('Trigger (from Padre)').first().json;\nconst ev      = $('Validate Email').first().json;\n\n// --- Resolve owner ---\nconst au    = contact.assignedUser;\nconst email = String(typeof au === 'string' ? au : ((au && au.email) || '')).trim().toLowerCase();\n\nlet ownerId      = null;\nlet ownerWarning = '';\n\nif (!email) {\n  ownerWarning = 'sin_asignado';\n} else {\n  const res = $input.first().json;\n  if (res.error || !Array.isArray(res.results)) {\n    ownerWarning = 'error_lookup: ' + email;\n  } else {\n    const hit = res.results.find(o => String(o.email || '').toLowerCase() === email);\n    if (hit) ownerId = String(hit.id);\n    else     ownerWarning = 'no_encontrado: ' + email;\n  }\n}\n\n// --- Split name ---\nconst nameParts = (contact.name || '').trim().split(/\\s+/);\nconst firstname = nameParts[0] || '';\nconst lastname  = nameParts.slice(1).join(' ');\n\n// --- Contact PATCH props (runs on EVERY sync) ---\nconst contactPatchProps = {\n  company:   cfg.CONTACT_COMPANY,\n  canal:     cfg.CONTACT_CANAL,\n  firstname,\n  lastname,\n};\n\n// Email: use validated email from Validate Email node\nif (ev.emailForContact) {\n  contactPatchProps.email = ev.emailForContact;\n}\n\n// Owner on contact: only on CREATE\nif (pick.hsAction === 'created' && ownerId) {\n  contactPatchProps.hubspot_owner_id = ownerId;\n}\n\n// --- Deal props for POST (new deal) ---\nconst dealPropsNew = { ...pick.dealProps, pais: cfg.DEAL_PAIS, origen_integracion: cfg.ORIGEN_INTEGRACION };\nif (cfg.DEAL_SEGUIMIENTOS_DEFAULT != null) {\n  dealPropsNew.cantidad_de_seguimientos = cfg.DEAL_SEGUIMIENTOS_DEFAULT;\n}\nif (ownerId) dealPropsNew.hubspot_owner_id = ownerId;\n\n// --- Deal props for PATCH (existing deal) ---\nconst dealPropsUpdate = { ...pick.dealProps };\nif (ownerId) dealPropsUpdate.hubspot_owner_id = ownerId;\n\nreturn [{ json: {\n  hubspotContactId: pick.hubspotContactId,\n  hsAction:         pick.hsAction,\n  openDealId:       pick.openDealId,\n  hasOpenDeal:      pick.hasOpenDeal,\n  targetStageId:    pick.targetStageId,\n  dealPropsNew,\n  dealPropsUpdate,\n  contactPatchProps,\n  ownerId,\n  ownerWarning\n} }];"
+      },
+      "id": "80caac10-4405-4790-b79d-d3be5e3c6564",
+      "name": "Resolve Owner",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        31712,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts/{{ $json.hubspotContactId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: $json.contactPatchProps }) }}",
+        "options": {}
+      },
+      "id": "401a7ffc-bc25-4665-a4ef-eb9297a7bf38",
+      "name": "PATCH Contact Props",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        31936,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LUknsAJu5Zn0RRiI",
+          "name": "HubSpot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Devuelve el payload de Resolve Owner (el que necesita POST Deal), descartando lo que vino del PATCH.\nreturn $('Resolve Owner').all();"
+      },
+      "id": "fac828b2-d5ef-4b96-9de0-3e30d9ece50a",
+      "name": "Restore Payload After PATCH",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        32160,
+        4512
+      ]
+    }
+  ],
+  "pinData": {
+    "Trigger (from Padre)": [
+      {
+        "json": {
+          "uuid": "test-fake-uuid-012",
+          "name": "Test Huerfano",
+          "phoneRaw": "+5490000000003",
+          "phoneNormalized": "5490000000003",
+          "correo_de_contacto": "testhuerfano@example.com",
+          "funnelStage": "En Avance",
+          "conversationHref": "https://dash.callbell.eu/chat/fake012",
+          "destino": "",
+          "canal": "",
+          "plan": "",
+          "salida": null,
+          "regreso": null,
+          "dias": null,
+          "cantidad_pasajeros": null,
+          "assignedUser": "",
+          "funnelId": null,
+          "isTerminal": false
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Trigger (from Padre)": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Validate Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Identifier": {
+      "main": [
+        [
+          {
+            "node": "Build HS Search Body",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build HS Search Body": {
+      "main": [
+        [
+          {
+            "node": "Search HS Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search HS Contact": {
+      "main": [
+        [
+          {
+            "node": "Pick Match or Mark Create",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Match or Mark Create": {
+      "main": [
+        [
+          {
+            "node": "IF Needs Create",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Needs Create": {
+      "main": [
+        [
+          {
+            "node": "Create HS Contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Consolidate ContactId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create HS Contact": {
+      "main": [
+        [
+          {
+            "node": "Consolidate ContactId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consolidate ContactId": {
+      "main": [
+        [
+          {
+            "node": "PUT Contact Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET Deal Associations": {
+      "main": [
+        [
+          {
+            "node": "Prep Batch Read Deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Batch Read Deals": {
+      "main": [
+        [
+          {
+            "node": "IF Has Deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Deals": {
+      "main": [
+        [
+          {
+            "node": "Batch Read Deals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pick Deal or Mark Create",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Batch Read Deals": {
+      "main": [
+        [
+          {
+            "node": "Pick Deal or Mark Create",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Deal or Mark Create": {
+      "main": [
+        [
+          {
+            "node": "GET HS Owners",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Open Deal": {
+      "main": [
+        [
+          {
+            "node": "PATCH Deal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "POST Deal (new)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PATCH Deal": {
+      "main": [
+        [
+          {
+            "node": "Extract DealId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST Deal (new)": {
+      "main": [
+        [
+          {
+            "node": "Extract DealId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract DealId": {
+      "main": [
+        [
+          {
+            "node": "GET Callbell Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET Callbell Messages": {
+      "main": [
+        [
+          {
+            "node": "Format Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Transcript": {
+      "main": [
+        [
+          {
+            "node": "GET Notes Assoc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET Notes Assoc": {
+      "main": [
+        [
+          {
+            "node": "Prep Batch Read Notes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Batch Read Notes": {
+      "main": [
+        [
+          {
+            "node": "IF Has Notes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Notes": {
+      "main": [
+        [
+          {
+            "node": "Batch Read Notes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find Our Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Batch Read Notes": {
+      "main": [
+        [
+          {
+            "node": "Find Our Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Our Note": {
+      "main": [
+        [
+          {
+            "node": "IF Has Our Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Our Note": {
+      "main": [
+        [
+          {
+            "node": "PATCH Note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "POST Note (new)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PATCH Note": {
+      "main": [
+        [
+          {
+            "node": "Extract NoteId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST Note (new)": {
+      "main": [
+        [
+          {
+            "node": "Extract NoteId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract NoteId": {
+      "main": [
+        [
+          {
+            "node": "GET Callbell Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET Callbell Contact": {
+      "main": [
+        [
+          {
+            "node": "Filter Sync Tag",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Sync Tag": {
+      "main": [
+        [
+          {
+            "node": "PATCH Callbell Tags",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PATCH Callbell Tags": {
+      "main": [
+        [
+          {
+            "node": "Return OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Email": {
+      "main": [
+        [
+          {
+            "node": "IF Has Identifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PUT Contact Company": {
+      "main": [
+        [
+          {
+            "node": "GET Deal Associations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET HS Owners": {
+      "main": [
+        [
+          {
+            "node": "Resolve Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Owner": {
+      "main": [
+        [
+          {
+            "node": "PATCH Contact Props",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Payload After PATCH": {
+      "main": [
+        [
+          {
+            "node": "IF Has Open Deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PATCH Contact Props": {
+      "main": [
+        [
+          {
+            "node": "Restore Payload After PATCH",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "2c187acd-9249-4059-8011-946377b05f9d",
+  "meta": {
+    "instanceId": "6b8e42e4d38dea8f6e5a6bec8599f6c5bf5e753955e3443756cfbd419ed9cc79"
+  },
+  "nodeGroups": [],
+  "id": "IdI0mFhVuXsuSzE3",
+  "tags": []
+}

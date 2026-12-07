@@ -1,0 +1,421 @@
+{
+  "name": "TC | Batch Nocturno Callbell -> HubSpot",
+  "nodes": [
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-tag",
+              "name": "tag_sync",
+              "value": "Sync",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "3ad51692-9fd7-4c9b-96cf-0a07e6a9dfad",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -960,
+        2416
+      ],
+      "notes": "Tag disparador. En produccion podria cambiar. NO poner API keys aca: viven en Credentials."
+    },
+    {
+      "parameters": {
+        "url": "https://api.callbell.eu/v1/funnels",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "eff65062-3709-45be-a1fc-9270222131b4",
+      "name": "GET Callbell Funnels",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -736,
+        2416
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "h5GTFziOhtj3D4xO",
+          "name": "Callbell API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Arma diccionario UUID de etapa Callbell -> nombre de etapa.\n// El STAGE_MAP (nombre -> HubSpot dealstage ID) vive en el sub-workflow.\nconst raw = $input.first().json;\nconst funnels = Array.isArray(raw) ? raw : (raw.funnels || []);\nif (funnels.length === 0) throw new Error('GET /funnels devolvio vacio');\n\nconst funnelMap = {};\nfor (const f of funnels) funnelMap[f.uuid] = f.name;\n\nreturn [{ json: { funnelMap } }];\n"
+      },
+      "id": "4a4614d2-7a87-48bb-bfdd-94d629d93214",
+      "name": "Build Funnel Map",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -512,
+        2416
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.callbell.eu/v1/contacts",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "tags[]",
+              "value": "={{ $('Config').first().json.tag_sync }}"
+            },
+            {
+              "name": "page",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "parameters": {
+                "parameters": [
+                  {
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body.contacts.length === 0 || $response.body.meta.page >= $response.body.meta.pages }}",
+              "limitPagesFetched": true,
+              "maxRequests": 5
+            }
+          }
+        }
+      },
+      "id": "d6fd5ed8-6d68-4777-83b6-eb24a2b842db",
+      "name": "GET Callbell Contacts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -288,
+        2416
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "h5GTFziOhtj3D4xO",
+          "name": "Callbell API"
+        }
+      },
+      "notes": "Paginacion built-in del HTTP Request node. Devuelve N items (uno por pagina), cada uno con {contacts: [...], meta: {...}}."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Recibe N items (uno por pagina Callbell). Aplana los contactos,\n// normaliza campos y resuelve funnelStage con el funnelMap.\n//\n// FILTRO DE SEGURIDAD: la API de Callbell, cuando el tag pedido no matchea a\n// NINGUN contacto, no devuelve una lista vacia -- devuelve TODOS los contactos\n// de la cuenta (confirmado empiricamente el 30/09/2026, ~123 registros con un\n// tag que no existia). Esto pasaria cada noche sin contactos taggeados (fines\n// de semana, feriados) y el batch intentaria crear/actualizar cada contacto\n// de la cuenta en HubSpot. Por eso NUNCA confiamos en que la API ya filtro:\n// se descarta explicitamente cualquier contacto cuyo array `tags` no incluya\n// el string exacto de tag_sync, antes de procesar nada mas.\nconst items = $input.all();\nconst funnelMap = $('Build Funnel Map').first().json.funnelMap;\nconst tagSync = $('Config').first().json.tag_sync;\nlet descartadosPorTag = 0;\n\n// Canal: Callbell trae la etiqueta; HubSpot exige el VALOR INTERNO del desplegable\n// (si no coincide responde 400 INVALID_OPTION y falla el POST/PATCH del deal).\n// Por eso se traduce etiqueta -> valor interno. Si la etiqueta no esta en el mapa,\n// canal queda vacio para que el sub NO lo pushee y se reporta en canalRawInvalido.\n// Los valores viejos (ej \"Pauta\") deberian ser corregidos por el cliente en Callbell\n// antes de taggear el contacto para sync.\nconst CANAL_MAP = {\n  'Ecommerce': 'ecommerce',\n  'Formulario de cotización': 'form_quote',\n  'Whatsapp': 'Whatsapp',\n  'PautaWapp': 'PautaWapp',\n  'Referido': 'Referido',\n  'Cliente': 'Cliente',\n  'Formulario de contacto': 'form_contact',\n  'Email': 'Email',\n  'Teléfono': 'Teléfono',\n  'Otro': 'Otro'\n};\nconst canalConocido = (v) => Object.prototype.hasOwnProperty.call(CANAL_MAP, v);\n\nconst TERMINAL_STAGES = ['Oportunidad Ganada', 'Oportunidad Perdida', 'Prospecto Caido', 'Prospecto Caído'];\n\nconst all = [];\nfor (const it of items) {\n  const body = it.json || {};\n  const contacts = body.contacts || [];\n  for (const c of contacts) {\n    const tags = Array.isArray(c.tags) ? c.tags : [];\n    if (!tags.includes(tagSync)) { descartadosPorTag++; continue; }\n    const cf = c.customFields || {};\n    const funnelStage = c.funnelId ? (funnelMap[c.funnelId] || 'Sin etapa') : 'Sin etapa';\n    const isTerminal = TERMINAL_STAGES.includes(funnelStage);\n    const phoneRaw = c.phoneNumber || '';\n    const phoneNormalized = phoneRaw.replace(/[^0-9]/g, '');\n    const canalRaw = cf['canal'] || '';\n    const canalHubspot = canalConocido(canalRaw) ? CANAL_MAP[canalRaw] : '';\n    const canalInvalido = canalRaw && !canalConocido(canalRaw);\n    const fechaSalida = cf['fecha salida'] ? new Date(cf['fecha salida']).getTime() : null;\n    const fechaRegreso = cf['fecha regreso'] ? new Date(cf['fecha regreso']).getTime() : null;\n    const dias = (cf['cant dias'] != null && cf['cant dias'] !== '') ? parseInt(cf['cant dias']) : (cf['cant días'] != null && cf['cant días'] !== '' ? parseInt(cf['cant días']) : null);\n    const viajeros = (cf['cant viajeros'] != null && cf['cant viajeros'] !== '') ? parseInt(cf['cant viajeros']) : null;\n\n    all.push({\n      uuid: c.uuid,\n      name: c.name || '',\n      phoneRaw,\n      phoneNormalized,\n      assignedUser: c.assignedUser || '',\n      conversationHref: c.conversationHref || '',\n      funnelId: c.funnelId || null,\n      funnelStage,\n      isTerminal,\n      salida: fechaSalida,\n      regreso: fechaRegreso,\n      dias,\n      cantidad_pasajeros: viajeros,\n      destino: cf['destino'] || '',\n      canal: canalHubspot,\n      canalRawInvalido: canalInvalido ? canalRaw : null,\n      correo_de_contacto: cf['correo electronico'] || cf['correo electrónico'] || '',\n      plan: cf['plan'] || ''\n    });\n  }\n}\n\nif (descartadosPorTag > 0) {\n  console.log('Filtro de tag: se descartaron ' + descartadosPorTag + ' contacto(s) sin el tag \"' + tagSync + '\" que la API devolvio de todas formas.');\n}\n\nif (all.length === 0) return [{ json: { _empty: true, total: 0, descartadosPorTag } }];\nreturn all.map(c => ({ json: c }));"
+      },
+      "id": "b3327e78-7374-4f7e-862c-01daa8531f7a",
+      "name": "Normalize Contacts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -64,
+        2416
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "empty-check",
+              "leftValue": "={{ $json._empty }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "856d7ffc-0237-43f9-a4df-df3ca9d3f96b",
+      "name": "IF Empty",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        176,
+        2416
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "msg",
+              "name": "message",
+              "value": "Sin contactos con tag para procesar. Nada que hacer.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7e336be9-a816-41f4-93c2-37dbb9343ee2",
+      "name": "Empty End",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        384,
+        2256
+      ],
+      "notes": "Rama 'empty' - no hay contactos con tag. Nada que hacer."
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "e0a0810b-519a-4a14-9e23-1efeee76d2ea",
+      "name": "Loop Over Contacts",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        384,
+        2560
+      ],
+      "notes": "IMPORTANTE al importar: verificar visualmente que output 0 = done y output 1 = loop. En algunas versiones aparecen invertidos."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "IdI0mFhVuXsuSzE3",
+          "mode": "id",
+          "cachedResultUrl": "/workflow/IdI0mFhVuXsuSzE3"
+        },
+        "workflowInputs": {
+          "mappingMode": "passthrough",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "mode": "each",
+        "options": {}
+      },
+      "id": "c99194af-ab39-4c69-976e-80abbf7cbc20",
+      "name": "Procesar 1 Contacto",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        608,
+        2560
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "CONFIGURAR: al importar, reemplazar workflowId por el ID del sub-workflow. onError=continueRegularOutput: si el sub falla, se captura el error como un item mas y el batch sigue con el proximo contacto."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Recibe el resultado del sub-workflow para 1 contacto.\n// Si el sub fallo, el item tendra {error: {...}} (continueRegularOutput).\n// Adicionalmente, propagamos canalRawInvalido desde el contacto original\n// para que el Summary Log pueda advertirlo.\nconst item = $input.first().json;\n\n// Buscar el contacto original en Normalize Contacts para heredar canalRawInvalido\n// El indice del batch nos da la posicion actual\nconst contactoOriginal = $('Loop Over Contacts').first().json;\nconst canalRawInvalido = contactoOriginal.canalRawInvalido || null;\n\nif (item.error) {\n  return [{ json: {\n    status: 'error',\n    uuid: contactoOriginal.uuid,\n    name: contactoOriginal.name,\n    message: item.error.message || 'Error desconocido en sub-workflow',\n    stack: item.error.stack || null,\n    canalRawInvalido\n  }}];\n}\n\nreturn [{ json: { ...item, canalRawInvalido } }];"
+      },
+      "id": "3f6a939f-d03d-4262-8b5b-097e5098a392",
+      "name": "Aggregate Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        832,
+        2560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Se ejecuta cuando el loop termino (output 0 del SplitInBatches).\n// Junta todos los resultados de Aggregate Result y arma un resumen.\nconst items = $input.all();\n\nconst stats = {\n  total: items.length,\n  ok: 0,\n  skipped_no_identifier: 0,\n  errors: 0\n};\nconst errores = [];\nconst skips = [];\nconst canalesInvalidos = [];\nconst emailsDescartados = [];\nconst sinPropietario = [];\n\nfor (const it of items) {\n  const j = it.json || {};\n  const status = j.status || 'unknown';\n  if (status === 'ok') stats.ok++;\n  else if (status === 'skipped_no_identifier') {\n    stats.skipped_no_identifier++;\n    skips.push({ uuid: j.uuid, name: j.name });\n  }\n  else if (status === 'error') {\n    stats.errors++;\n    errores.push({ uuid: j.uuid, name: j.name, message: j.message });\n  }\n\n  if (j.canalRawInvalido) {\n    canalesInvalidos.push({ uuid: j.uuid, name: j.name, canalRaw: j.canalRawInvalido });\n  }\n  if (j.emailDescartado) {\n    emailsDescartados.push({ uuid: j.uuid, name: j.name, email: j.emailDescartado });\n  }\n  if (j.ownerWarning) {\n    sinPropietario.push({ uuid: j.uuid, name: j.name, motivo: j.ownerWarning });\n  }\n}\n\nconst timestamp = new Date().toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' });\n\nconsole.log('=====================================');\nconsole.log('BATCH NOCTURNO - ' + timestamp);\nconsole.log('=====================================');\nconsole.log('Total procesados: ' + stats.total);\nconsole.log('OK: ' + stats.ok);\nconsole.log('Sin identificador (tag NO removido): ' + stats.skipped_no_identifier);\nconsole.log('Errores: ' + stats.errors);\nconsole.log('Canales invalidos (canal NO pusheado, resto OK): ' + canalesInvalidos.length);\nconsole.log('Emails invalidos (email NO pusheado al contacto, resto OK): ' + emailsDescartados.length);\nconsole.log('Deals nuevos SIN propietario: ' + sinPropietario.length);\nif (skips.length > 0) {\n  console.log('--- Contactos sin identificador ---');\n  for (const s of skips) console.log('  - ' + s.uuid + ' ' + s.name);\n}\nif (errores.length > 0) {\n  console.log('--- Errores ---');\n  for (const e of errores) console.log('  - ' + e.uuid + ' ' + e.name + ' :: ' + e.message);\n}\nif (canalesInvalidos.length > 0) {\n  console.log('--- WARNING: canales invalidos ---');\n  for (const c of canalesInvalidos) {\n    console.log('  - ' + c.uuid + ' ' + c.name + ' :: canal raw = \"' + c.canalRaw + '\"');\n  }\n}\nif (emailsDescartados.length > 0) {\n  console.log('--- WARNING: emails invalidos ---');\n  for (const e of emailsDescartados) {\n    console.log('  - ' + e.uuid + ' ' + e.name + ' :: email = \"' + e.email + '\"');\n  }\n}\nif (sinPropietario.length > 0) {\n  console.log('--- WARNING: deals nuevos sin propietario ---');\n  for (const s of sinPropietario) {\n    console.log('  - ' + s.uuid + ' ' + s.name + ' :: ' + s.motivo);\n  }\n}\n\nreturn [{ json: { timestamp, ...stats, skips, errores, canalesInvalidos, emailsDescartados, sinPropietario } }];\n"
+      },
+      "id": "80fd542d-148e-4c18-923c-c77ef4de6647",
+      "name": "Summary Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        608,
+        2768
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 23
+            }
+          ]
+        }
+      },
+      "id": "7db6470f-6acc-4c0c-a4f6-345e14ce7d3e",
+      "name": "Schedule Trigger 11pm ARG",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1168,
+        2416
+      ],
+      "notes": "Corre todos los dias a las 2:00 AM. Configurar timezone del workflow a America/Argentina/Buenos_Aires en Workflow Settings."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "GET Callbell Funnels",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET Callbell Funnels": {
+      "main": [
+        [
+          {
+            "node": "Build Funnel Map",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Funnel Map": {
+      "main": [
+        [
+          {
+            "node": "GET Callbell Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET Callbell Contacts": {
+      "main": [
+        [
+          {
+            "node": "Normalize Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Contacts": {
+      "main": [
+        [
+          {
+            "node": "IF Empty",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Empty": {
+      "main": [
+        [
+          {
+            "node": "Empty End",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Contacts": {
+      "main": [
+        [
+          {
+            "node": "Summary Log",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Procesar 1 Contacto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar 1 Contacto": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Result": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger 11pm ARG": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "America/Argentina/Buenos_Aires",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "cb339fc6-b4b8-4a7a-bd96-f8d357fee8c1",
+  "meta": {
+    "instanceId": "6b8e42e4d38dea8f6e5a6bec8599f6c5bf5e753955e3443756cfbd419ed9cc79"
+  },
+  "nodeGroups": [],
+  "id": "XLn78HsQhxHs0qOx",
+  "tags": []
+}
